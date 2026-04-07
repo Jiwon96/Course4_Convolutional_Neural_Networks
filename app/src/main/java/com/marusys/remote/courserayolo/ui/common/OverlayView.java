@@ -77,67 +77,99 @@ public class OverlayView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        float viewW = getWidth();
-        float viewH = getHeight();
+        float viewW = getWidth();   // 이 오버레이 View의 실제 픽셀 너비
+        float viewH = getHeight();  // 이 오버레이 View의 실제 픽셀 높이
         if (viewW == 0 || viewH == 0 || results.isEmpty()) return;
 
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-        // ExoPlayer의 PlayerView는 기본적으로 영상을 letterbox/pillarbox
-        // 방식으로 뷰 안에 맞춥니다. 영상이 실제로 그려지는 영역을 계산합니다.
+        // [문제 상황]
+        // ExoPlayer의 PlayerView는 영상을 뷰 전체에 stretch하지 않고,
+        // 영상 원본 비율(aspect ratio)을 유지하면서 letterbox/pillarbox
+        // 방식으로 뷰 안에 맞춥니다.
         //
-        // YoloDetector는 0~1 정규화 좌표를 저장합니다.
-        // 이 좌표는 getBitmap(608,608)로 잡은 프레임 기준이므로
-        // 영상 원본 비율을 기반으로 뷰 안의 실제 렌더링 영역에 매핑해야 합니다.
+        // 예) 16:9 영상을 4:3 뷰에 표시 → 위아래에 검은 여백(letterbox)
+        //     4:3 영상을 16:9 뷰에 표시 → 좌우에 검은 여백(pillarbox)
+        //
+        // [결과]
+        // YoloDetector가 반환한 0~1 정규화 좌표는 "영상 프레임 전체" 기준입니다.
+        // 그런데 실제 영상이 뷰 전체가 아닌 일부 영역에만 그려지므로,
+        // 박스 좌표도 그 실제 렌더링 영역 기준으로 다시 매핑해야 합니다.
         // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+        // ── 1. 영상 원본 비율 계산 ──────────────────────────────────
+        // videoWidth, videoHeight는 ExoPlayer에서 onVideoSizeChanged()로 받아온 값
         float videoAspect;
         if (videoWidth > 0 && videoHeight > 0) {
             videoAspect = (float) videoWidth / videoHeight;
         } else {
-            // 영상 크기 모를 경우 16:9 가정
+            // 영상 크기 정보가 아직 없으면 일반적인 16:9로 가정
             videoAspect = 16f / 9f;
         }
 
-        float viewAspect = viewW / viewH;
+        float viewAspect = viewW / viewH; // 현재 뷰의 비율
 
-        // 뷰 안에서 영상이 실제로 그려지는 영역 (letterbox/pillarbox)
+        // ── 2. 뷰 안에서 영상이 실제로 그려지는 영역 계산 ────────────
+        // ExoPlayer는 영상 비율 vs 뷰 비율을 비교해 두 가지 방식 중 하나로 배치:
+        //   - 영상이 더 넓을 때(videoAspect > viewAspect): 좌우를 뷰 끝까지 채우고
+        //     남는 높이는 위아래로 균등 분배 → renderY가 여백 시작점
+        //   - 영상이 더 좁을 때: 위아래를 뷰 끝까지 채우고
+        //     남는 너비는 좌우로 균등 분배 → renderX가 여백 시작점
         float renderW, renderH, renderX, renderY;
         if (videoAspect > viewAspect) {
-            // 좌우가 꽉 참, 위아래 여백
+            // Letterbox: 좌우 꽉 참 / 위아래 여백
             renderW = viewW;
-            renderH = viewW / videoAspect;
+            renderH = viewW / videoAspect; // 영상 비율을 유지한 높이
             renderX = 0;
-            renderY = (viewH - renderH) / 2f;
+            renderY = (viewH - renderH) / 2f; // 위아래 여백을 절반씩 나눔
         } else {
-            // 위아래 꽉 참, 좌우 여백
+            // Pillarbox: 위아래 꽉 참 / 좌우 여백
             renderH = viewH;
-            renderW = viewH * videoAspect;
-            renderX = (viewW - renderW) / 2f;
+            renderW = viewH * videoAspect;    // 영상 비율을 유지한 너비
+            renderX = (viewW - renderW) / 2f; // 좌우 여백을 절반씩 나눔
             renderY = 0;
         }
 
+        // ── 3. 탐지 결과마다 박스 및 라벨 그리기 ──────────────────────
         for (DetectionResult res : results) {
             if (res.boundingBox == null) continue;
 
-            // YoloDetector가 준 0~1 정규화 좌표 → 뷰 내 실제 영상 영역 좌표로 변환
+            // 0~1 정규화 좌표 → 뷰 내 실제 픽셀 좌표 변환
+            //
+            // 공식: renderX + (정규화 좌표 × 실제 렌더링 영역 크기)
+            //   - renderX/renderY: 영상 렌더링 시작점 오프셋 (여백 보정)
+            //   - × renderW/renderH: 정규화 비율을 실제 픽셀로 스케일
+            //
+            // 예) 정규화 left=0.3, renderX=40, renderW=600 → 40 + 0.3×600 = 220px
             float left   = renderX + res.boundingBox.left   * renderW;
             float top    = renderY + res.boundingBox.top    * renderH;
             float right  = renderX + res.boundingBox.right  * renderW;
             float bottom = renderY + res.boundingBox.bottom * renderH;
 
+            // 클래스 인덱스를 색상 배열에 순환 매핑 (클래스마다 고유 색상)
             int color = COLORS[Math.abs(res.classIndex) % COLORS.length];
             boxPaint.setColor(color);
             textBgPaint.setColor(color);
 
+            // 바운딩 박스 사각형 그리기
             canvas.drawRect(left, top, right, bottom, boxPaint);
 
+            // ── 4. 클래스 라벨 텍스트 그리기 ──────────────────────────
             if (res.classIndex >= 0 && res.classIndex < LABELS.length) {
+                // 표시할 텍스트: "person 92%" 형태
                 String label = LABELS[res.classIndex] + " " + String.format("%.0f%%", res.score * 100);
-                float tw = textPaint.measureText(label);
-                float th = textPaint.getTextSize();
+                float tw = textPaint.measureText(label); // 텍스트 픽셀 너비
+                float th = textPaint.getTextSize();      // 텍스트 픽셀 높이
 
+                // 라벨 위치 결정:
+                //   기본: 박스 상단 바로 위에 배치 (top - 높이 - 여백 6px)
+                //   박스가 화면 상단에 너무 붙어있으면 (top - th - 6 < 0)
+                //   박스 하단 안쪽으로 내려서 배치 (잘리지 않도록)
                 float labelTop = (top - th - 6 >= 0) ? top - th - 6 : bottom;
+
+                // 텍스트 배경 사각형 (가독성을 위해 박스 색상으로 채움)
                 canvas.drawRect(left, labelTop, left + tw + 8, labelTop + th + 4, textBgPaint);
+
+                // 텍스트 그리기 (배경 위에 흰색 등 대비색으로)
                 canvas.drawText(label, left + 4, labelTop + th, textPaint);
             }
         }
