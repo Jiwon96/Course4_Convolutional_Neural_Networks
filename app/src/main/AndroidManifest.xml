@@ -12,7 +12,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Coursera">
         <activity
-                    android:name=".ui.main.MainAcivity"
+                    android:name=".ui.main.MainActivity"
                     android:exported="true"
                     android:screenOrientation="portrait">
             <intent-filter>

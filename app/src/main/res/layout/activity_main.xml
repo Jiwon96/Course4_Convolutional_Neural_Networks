@@ -10,7 +10,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_centerInParent="true"
-        app:surface_type="texture_view" /> <com.marusys.remote.courserayolo.ui.common.OverlayView
+        app:surface_type="texture_view" />
+    <com.example.coursera.ui.common.OverlayView
     android:id="@+id/overlay_view"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
