@@ -22,13 +22,14 @@
     android:background="@android:color/transparent" />
 
     <TextView
-        android:id="@+id/tv_info"
+        android:id="@+id/tv_inference_time"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_margin="16dp"
-        android:text="FPS: 0"
-        android:textColor="#FF0000"
-        android:textSize="18sp"
-        android:textStyle="bold" />
+        android:layout_gravity="top|start"
+        android:padding="8dp"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
+        android:background="#88000000"
+        android:text="-- ms" />
 
 </RelativeLayout>

@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.TextureView;
 import android.view.View;
+import android.widget.TextView;
 
 import androidx.annotation.OptIn;
 import androidx.fragment.app.FragmentActivity;
@@ -25,37 +26,71 @@ public class MainActivity extends FragmentActivity {
 
     private static final String TAG = "UNET_CHECK";
 
-    // UNet 입력 해상도
     private static final int UNET_WIDTH  = 128;
     private static final int UNET_HEIGHT = 96;
 
     private PlayerView playerView;
     private OverlayView overlayView;
+    private TextView tvInferenceTime;
     private MainViewModel viewModel;
     private ExoPlayer player;
-    private Handler analysisHandler = new Handler(Looper.getMainLooper());
+    private final Handler analysisHandler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        playerView  = findViewById(R.id.player_view);
-        overlayView = findViewById(R.id.overlay_view);
+        playerView       = findViewById(R.id.player_view);
+        overlayView      = findViewById(R.id.overlay_view);
+        tvInferenceTime  = findViewById(R.id.tv_inference_time);
 
         viewModel = new ViewModelProvider(this).get(MainViewModel.class);
-        viewModel.initSegmentor(this);
 
-        // UNet 마스크 결과 수신 → OverlayView에 전달
+        // 마스크 수신
         viewModel.mask.observe(this, bitmap -> {
             if (bitmap != null) {
-                Log.d(TAG, "Mask received: " + bitmap.getWidth() + "x" + bitmap.getHeight());
                 overlayView.setMask(bitmap);
             }
         });
 
+        // 추론 시간 + delegate 이름 표시
+        viewModel.inferenceTime.observe(this, ms -> {
+            String label = viewModel.delegateLabel.getValue();
+            tvInferenceTime.setText(ms + " ms  [" + (label != null ? label : "?") + "]");
+        });
+
+        viewModel.delegateLabel.observe(this, label -> {
+            Long ms = viewModel.inferenceTime.getValue();
+            tvInferenceTime.setText((ms != null ? ms : "--") + " ms  [" + label + "]");
+        });
+
         setupPlayer();
-        analysisHandler.post(analysisRunnable);
+        showDelegateDialog(); // ← 여기서만 한 번 호출
+    }
+
+    private void showDelegateDialog() {
+        String[] options = {"NNAPI", "GPU", "CPU"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Delegate 선택")
+                .setItems(options, (dialog, which) -> {
+                    MainViewModel.DelegateType type;
+                    if (which == 0) {
+                        type = MainViewModel.DelegateType.NNAPI;
+                    } else if (which == 1) {
+                        type = MainViewModel.DelegateType.GPU;
+                    } else {
+                        type = MainViewModel.DelegateType.CPU;
+                    }
+                    viewModel.initSegmentor(this, type, success -> {
+                        runOnUiThread(() -> {
+                            player.play();
+                            analysisHandler.post(analysisRunnable);
+                        });
+                    });
+                })
+                .setCancelable(false)
+                .show();
     }
 
     private void setupPlayer() {
@@ -65,7 +100,6 @@ public class MainActivity extends FragmentActivity {
         player.addListener(new Player.Listener() {
             @Override
             public void onVideoSizeChanged(VideoSize videoSize) {
-                Log.d(TAG, "Video size: " + videoSize.width + "x" + videoSize.height);
                 overlayView.setVideoSize(videoSize.width, videoSize.height);
             }
         });
@@ -74,7 +108,7 @@ public class MainActivity extends FragmentActivity {
                 androidx.media3.common.MediaItem.fromUri("asset:///road_video.mp4");
         player.setMediaItem(mediaItem);
         player.prepare();
-        player.play();
+        // play()는 delegate 선택 후 호출
     }
 
     private final Runnable analysisRunnable = new Runnable() {
@@ -83,19 +117,13 @@ public class MainActivity extends FragmentActivity {
             if (player != null && player.isPlaying()) {
                 View videoView = playerView.getVideoSurfaceView();
                 if (videoView instanceof TextureView) {
-                    // UNet 입력 크기(128×96)로 직접 캡처
                     Bitmap bitmap = ((TextureView) videoView).getBitmap(UNET_WIDTH, UNET_HEIGHT);
                     if (bitmap != null) {
                         viewModel.processFrame(bitmap);
-                    } else {
-                        Log.e(TAG, "Bitmap is NULL!");
                     }
-                } else {
-                    Log.e(TAG, "Not TextureView: " +
-                            (videoView != null ? videoView.getClass().getSimpleName() : "null"));
                 }
             }
-            analysisHandler.postDelayed(this, 100); // 10fps
+            analysisHandler.postDelayed(this, 150);
         }
     };
 
